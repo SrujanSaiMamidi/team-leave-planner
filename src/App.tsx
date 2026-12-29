@@ -7,6 +7,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { AccountFooter, NAV_ITEMS } from "@/components/layout/Nav";
 import { RequireSignIn, useAuth } from "@/lib/auth";
 import Index from "./pages/Index";
+import MyLeave from "./pages/MyLeave";
 import NotFound from "./pages/NotFound";
 import SignIn from "./pages/SignIn";
 
@@ -19,6 +20,7 @@ function SignedIn() {
     <AppShell appName="Team Leave Planner" layout="sidebar" nav={NAV_ITEMS} footer={<AccountFooter user={user} />}>
       <Routes>
         <Route path="/" element={<Index />} />
+        <Route path="/my-leave" element={<MyLeave />} />
         {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
         <Route path="*" element={<NotFound />} />
       </Routes>

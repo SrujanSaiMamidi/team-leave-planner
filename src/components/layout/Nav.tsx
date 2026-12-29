@@ -2,13 +2,16 @@
  * The sidebar's pages and the account footer with the signed-in person and Sign out.
  * Pages are listed here by role.
  */
-import { Home, LogOut } from "lucide-react";
+import { CalendarDays, Home, LogOut } from "lucide-react";
 
 import type { NavItem } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { type User, useAuth } from "@/lib/auth";
 
-export const NAV_ITEMS: NavItem[] = [{ label: "Home", href: "/", icon: Home }];
+export const NAV_ITEMS: NavItem[] = [
+  { label: "Home", href: "/", icon: Home },
+  { label: "My leave", href: "/my-leave", icon: CalendarDays },
+];
 
 export function AccountFooter({ user }: { user: User }) {
   const { logout } = useAuth();
