@@ -1,6 +1,8 @@
+// Postgres schema for Neon. Dates stay as ISO text (YYYY-MM-DD), which sorts and
+// compares correctly, so the rules and queries do not need date types.
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS people (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id SERIAL PRIMARY KEY,
   name TEXT NOT NULL,
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL DEFAULT '',
@@ -11,7 +13,7 @@ CREATE TABLE IF NOT EXISTS people (
 );
 
 CREATE TABLE IF NOT EXISTS leave_requests (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id SERIAL PRIMARY KEY,
   person_id INTEGER NOT NULL REFERENCES people(id),
   start_date TEXT NOT NULL,
   end_date TEXT NOT NULL,
@@ -19,6 +21,6 @@ CREATE TABLE IF NOT EXISTS leave_requests (
   status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'declined', 'cancelled')),
   decision_note TEXT NOT NULL DEFAULT '',
   decided_by INTEGER REFERENCES people(id),
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 `;

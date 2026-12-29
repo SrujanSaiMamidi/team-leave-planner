@@ -1,5 +1,5 @@
 import { createError } from "nitro/h3";
-import { db } from "./db";
+import { sql } from "./db";
 import type { User } from "./auth";
 
 export type LeaveStatus = "pending" | "approved" | "declined" | "cancelled";
@@ -70,21 +70,14 @@ export function countWorkingDays(startDate: string, endDate: string): number {
 
 // A year's balance counts requests by their start date. Pending and approved
 // requests use days; declined and cancelled requests give them back.
-export function balanceFor(personId: number, year: number): Balance {
-  const person = db
-    .prepare("SELECT allowance_days FROM people WHERE id = ?")
-    .get(personId) as { allowance_days: number } | undefined;
+export async function balanceFor(personId: number, year: number): Promise<Balance> {
+  const [person] = await sql<{ allowance_days: number }[]>`SELECT allowance_days FROM people WHERE id = ${personId}`;
   const totalDays = person?.allowance_days ?? 0;
 
-  const rows = db
-    .prepare(
-      "SELECT start_date, end_date, status FROM leave_requests WHERE person_id = ? AND status IN ('pending', 'approved') AND start_date >= ? AND start_date < ?",
-    )
-    .all(personId, `${year}-01-01`, `${year + 1}-01-01`) as {
-    start_date: string;
-    end_date: string;
-    status: LeaveStatus;
-  }[];
+  const rows = await sql<{ start_date: string; end_date: string; status: LeaveStatus }[]>`
+    SELECT start_date, end_date, status FROM leave_requests
+    WHERE person_id = ${personId} AND status IN ('pending', 'approved')
+      AND start_date >= ${`${year}-01-01`} AND start_date < ${`${year + 1}-01-01`}`;
 
   let usedDays = 0;
   let pendingDays = 0;
@@ -97,10 +90,8 @@ export function balanceFor(personId: number, year: number): Balance {
   return { year, totalDays, usedDays, pendingDays, daysLeft: totalDays - usedDays - pendingDays };
 }
 
-export function listLeave(personId: number): LeaveItem[] {
-  const rows = db
-    .prepare("SELECT * FROM leave_requests WHERE person_id = ? ORDER BY id DESC")
-    .all(personId) as LeaveRow[];
+export async function listLeave(personId: number): Promise<LeaveItem[]> {
+  const rows = await sql<LeaveRow[]>`SELECT * FROM leave_requests WHERE person_id = ${personId} ORDER BY id DESC`;
   return rows.map(toItem);
 }
 
@@ -116,19 +107,19 @@ function toItem(row: LeaveRow): LeaveItem {
   };
 }
 
-function findOverlap(personId: number, startDate: string, endDate: string): boolean {
-  const row = db
-    .prepare(
-      "SELECT id FROM leave_requests WHERE person_id = ? AND status IN ('pending', 'approved') AND start_date <= ? AND end_date >= ? LIMIT 1",
-    )
-    .get(personId, endDate, startDate);
-  return row !== undefined;
+async function findOverlap(personId: number, startDate: string, endDate: string): Promise<boolean> {
+  const rows = await sql`
+    SELECT id FROM leave_requests
+    WHERE person_id = ${personId} AND status IN ('pending', 'approved')
+      AND start_date <= ${endDate} AND end_date >= ${startDate}
+    LIMIT 1`;
+  return rows.length > 0;
 }
 
-export function requestLeave(
+export async function requestLeave(
   user: User,
   input: { startDate?: unknown; endDate?: unknown; reason?: unknown },
-): LeaveItem {
+): Promise<LeaveItem> {
   const reason = typeof input.reason === "string" ? input.reason.trim() : "";
   if (!reason) fail(400, "Please give a reason");
 
@@ -139,22 +130,20 @@ export function requestLeave(
 
   const days = countWorkingDays(startDate, endDate);
   if (days === 0) fail(400, "Pick at least one weekday");
-  if (findOverlap(user.id, startDate, endDate)) fail(409, "These dates overlap an existing request");
-  if (days > balanceFor(user.id, yearOf(startDate)).daysLeft) fail(400, "Not enough leave days left");
+  if (await findOverlap(user.id, startDate, endDate)) fail(409, "These dates overlap an existing request");
+  if (days > (await balanceFor(user.id, yearOf(startDate))).daysLeft) fail(400, "Not enough leave days left");
 
-  const result = db
-    .prepare("INSERT INTO leave_requests (person_id, start_date, end_date, reason, status) VALUES (?, ?, ?, ?, 'pending')")
-    .run(user.id, startDate, endDate, reason);
-  const row = db.prepare("SELECT * FROM leave_requests WHERE id = ?").get(Number(result.lastInsertRowid)) as LeaveRow;
+  const [row] = await sql<LeaveRow[]>`
+    INSERT INTO leave_requests (person_id, start_date, end_date, reason, status)
+    VALUES (${user.id}, ${startDate}, ${endDate}, ${reason}, 'pending')
+    RETURNING *`;
   return toItem(row);
 }
 
 // Only the person who made a request can cancel it: a pending request, or
 // approved leave that has not started yet.
-export function cancelLeave(user: User, id: number): LeaveItem {
-  const row = db
-    .prepare("SELECT * FROM leave_requests WHERE id = ? AND person_id = ?")
-    .get(id, user.id) as LeaveRow | undefined;
+export async function cancelLeave(user: User, id: number): Promise<LeaveItem> {
+  const [row] = await sql<LeaveRow[]>`SELECT * FROM leave_requests WHERE id = ${id} AND person_id = ${user.id}`;
   if (!row) fail(404, "Request not found");
 
   const cancellable =
@@ -164,6 +153,6 @@ export function cancelLeave(user: User, id: number): LeaveItem {
     fail(409, "This request can't be cancelled");
   }
 
-  db.prepare("UPDATE leave_requests SET status = 'cancelled' WHERE id = ?").run(id);
+  await sql`UPDATE leave_requests SET status = 'cancelled' WHERE id = ${id}`;
   return toItem({ ...row, status: "cancelled" });
 }

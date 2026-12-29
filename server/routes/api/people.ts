@@ -1,17 +1,17 @@
 import { defineHandler } from "nitro";
 import { createError, readBody, getQuery } from "nitro/h3";
 import { hashPassword, requireUser } from "../../auth";
-import { db } from "../../db";
+import { sql } from "../../db";
 import { balanceFor, todayIso, yearOf } from "../../leave";
 
 // GET  /api/people?year= -> everyone with their allowance and balance for the year
-// POST /api/people {action: "create", name, email, team, role, allowance}
+// POST /api/people {action: "create", name, email, team, role, allowance, password}
 // POST /api/people {action: "allowance", id, allowance}
 // Admins only.
 type PersonRow = { id: number; name: string; email: string; team: string; role: string; allowance_days: number };
 
-function requireAdmin(event: Parameters<typeof requireUser>[0]) {
-  const user = requireUser(event);
+async function requireAdmin(event: Parameters<typeof requireUser>[0]) {
+  const user = await requireUser(event);
   if (!user.isAdmin) throw createError({ statusCode: 403, statusMessage: "Only admins can manage people" });
   return user;
 }
@@ -22,15 +22,16 @@ function toInt(value: unknown): number | null {
 }
 
 export default defineHandler(async (event) => {
-  requireAdmin(event);
+  await requireAdmin(event);
 
   if (event.req.method === "GET") {
     const requested = Number(getQuery(event).year);
     const year = Number.isInteger(requested) && requested > 0 ? requested : yearOf(todayIso());
-    const rows = db.prepare("SELECT id, name, email, team, role, allowance_days FROM people ORDER BY team, name").all() as PersonRow[];
-    return rows.map((row) => {
-      const balance = balanceFor(row.id, year);
-      return {
+    const rows = await sql<PersonRow[]>`SELECT id, name, email, team, role, allowance_days FROM people ORDER BY team, name`;
+    const result = [];
+    for (const row of rows) {
+      const balance = await balanceFor(row.id, year);
+      result.push({
         id: row.id,
         name: row.name,
         email: row.email,
@@ -40,8 +41,9 @@ export default defineHandler(async (event) => {
         usedDays: balance.usedDays,
         pendingDays: balance.pendingDays,
         daysLeft: balance.daysLeft,
-      };
-    });
+      });
+    }
+    return result;
   }
 
   if (event.req.method === "POST") {
@@ -54,9 +56,9 @@ export default defineHandler(async (event) => {
       if (allowance === null || allowance < 0 || allowance > 366) {
         throw createError({ statusCode: 400, statusMessage: "Allowance must be a whole number of days" });
       }
-      const exists = db.prepare("SELECT id FROM people WHERE id = ?").get(id);
+      const [exists] = await sql`SELECT id FROM people WHERE id = ${id}`;
       if (!exists) throw createError({ statusCode: 404, statusMessage: "Person not found" });
-      db.prepare("UPDATE people SET allowance_days = ? WHERE id = ?").run(allowance, id);
+      await sql`UPDATE people SET allowance_days = ${allowance} WHERE id = ${id}`;
       return { id, allowance };
     }
 
@@ -77,13 +79,14 @@ export default defineHandler(async (event) => {
       if (password.length < 8) {
         throw createError({ statusCode: 400, statusMessage: "Password must be at least 8 characters" });
       }
-      if (db.prepare("SELECT id FROM people WHERE email = ?").get(email)) {
-        throw createError({ statusCode: 409, statusMessage: "That email is already in use" });
-      }
-      const result = db
-        .prepare("INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days) VALUES (?, ?, ?, ?, ?, 0, ?)")
-        .run(name, email, hashPassword(password), team, role, allowance);
-      return { id: Number(result.lastInsertRowid), name, email, team, role, allowance };
+      const [taken] = await sql`SELECT id FROM people WHERE email = ${email}`;
+      if (taken) throw createError({ statusCode: 409, statusMessage: "That email is already in use" });
+
+      const [row] = await sql<{ id: number }[]>`
+        INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days)
+        VALUES (${name}, ${email}, ${hashPassword(password)}, ${team}, ${role}, 0, ${allowance})
+        RETURNING id`;
+      return { id: row.id, name, email, team, role, allowance };
     }
 
     throw createError({ statusCode: 400, statusMessage: "Unknown action" });

@@ -7,7 +7,7 @@ export default defineHandler(async (event) => {
   const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body?.password === "string" ? body.password : "";
 
-  const person = email && password ? findPersonByEmail(email) : undefined;
+  const person = email && password ? await findPersonByEmail(email) : undefined;
   if (!person || !verifyPassword(password, person.password_hash)) {
     throw createError({ statusCode: 401, statusMessage: "Email or password is incorrect" });
   }

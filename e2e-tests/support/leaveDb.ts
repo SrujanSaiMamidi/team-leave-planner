@@ -1,43 +1,48 @@
-import { DatabaseSync } from "node:sqlite";
+import postgres from "postgres";
 
 // Every leave row the tests create carries this tag in its reason, so the
 // tests can remove their own rows afterwards and leave real data alone.
 export const TEST_TAG = "[e2e]";
 
-// Approved leave is granted by the manager queue (a later task), so the tests
-// write an approved row straight into the test database.
-export function insertApproved(personEmail: string, startDate: string, endDate: string): void {
-  const db = new DatabaseSync(process.env.BOLT_DATABASE_FILE ?? "./data.db");
+// The tests write only to TEST_DATABASE_URL, a separate Neon database. Refuse to
+// run if it is missing or is the app's own database.
+function connect(): postgres.Sql {
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url) throw new Error("TEST_DATABASE_URL is not set. Add a separate test database in settings.");
+  if (url === process.env.DATABASE_URL) {
+    throw new Error("TEST_DATABASE_URL must be a different database from DATABASE_URL.");
+  }
+  return postgres(url, { ssl: "require", max: 1 });
+}
+
+async function withDb<T>(run: (sql: postgres.Sql) => Promise<T>): Promise<T> {
+  const sql = connect();
   try {
-    db.prepare(
-      "INSERT INTO leave_requests (person_id, start_date, end_date, reason, status) VALUES ((SELECT id FROM people WHERE email = ?), ?, ?, ?, 'approved')",
-    ).run(personEmail, startDate, endDate, `${TEST_TAG} approved`);
+    return await run(sql);
   } finally {
-    db.close();
+    await sql.end();
   }
 }
 
+// Approved leave is granted by the manager queue, so the tests write an approved
+// row straight into the test database.
+export async function insertApproved(personEmail: string, startDate: string, endDate: string): Promise<void> {
+  await withDb((sql) => sql`
+    INSERT INTO leave_requests (person_id, start_date, end_date, reason, status)
+    VALUES ((SELECT id FROM people WHERE email = ${personEmail}), ${startDate}, ${endDate}, ${`${TEST_TAG} approved`}, 'approved')`);
+}
+
 // Writes a pending request for a person, so the manager queue has something to decide.
-export function insertPending(personEmail: string, startDate: string, endDate: string): void {
-  const db = new DatabaseSync(process.env.BOLT_DATABASE_FILE ?? "./data.db");
-  try {
-    db.prepare(
-      "INSERT INTO leave_requests (person_id, start_date, end_date, reason, status) VALUES ((SELECT id FROM people WHERE email = ?), ?, ?, ?, 'pending')",
-    ).run(personEmail, startDate, endDate, `${TEST_TAG} pending`);
-  } finally {
-    db.close();
-  }
+export async function insertPending(personEmail: string, startDate: string, endDate: string): Promise<void> {
+  await withDb((sql) => sql`
+    INSERT INTO leave_requests (person_id, start_date, end_date, reason, status)
+    VALUES ((SELECT id FROM people WHERE email = ${personEmail}), ${startDate}, ${endDate}, ${`${TEST_TAG} pending`}, 'pending')`);
 }
 
 // Removes the rows the tests created for this person, so the balance returns to
 // what it was before the test ran.
-export function removeTestLeave(personEmail: string): void {
-  const db = new DatabaseSync(process.env.BOLT_DATABASE_FILE ?? "./data.db");
-  try {
-    db.prepare(
-      "DELETE FROM leave_requests WHERE person_id = (SELECT id FROM people WHERE email = ?) AND reason LIKE ?",
-    ).run(personEmail, `${TEST_TAG}%`);
-  } finally {
-    db.close();
-  }
+export async function removeTestLeave(personEmail: string): Promise<void> {
+  await withDb((sql) => sql`
+    DELETE FROM leave_requests
+    WHERE person_id = (SELECT id FROM people WHERE email = ${personEmail}) AND reason LIKE ${`${TEST_TAG}%`}`);
 }

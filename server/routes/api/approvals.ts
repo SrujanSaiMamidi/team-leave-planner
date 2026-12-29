@@ -1,7 +1,7 @@
 import { defineHandler } from "nitro";
 import { createError, readBody } from "nitro/h3";
 import { requireUser } from "../../auth";
-import { db } from "../../db";
+import { sql } from "../../db";
 import { countWorkingDays } from "../../leave";
 
 // GET  /api/approvals -> pending requests from the manager's own team, oldest first
@@ -26,20 +26,17 @@ type DecisionRow = {
 };
 
 export default defineHandler(async (event) => {
-  const user = requireUser(event);
+  const user = await requireUser(event);
   if (user.role !== "manager") {
     throw createError({ statusCode: 403, statusMessage: "Only managers can review leave requests" });
   }
 
   if (event.req.method === "GET") {
-    const rows = db
-      .prepare(
-        `SELECT lr.id, lr.person_id, p.name AS person_name, lr.start_date, lr.end_date, lr.reason
-         FROM leave_requests lr JOIN people p ON p.id = lr.person_id
-         WHERE p.team = ? AND lr.status = 'pending'
-         ORDER BY lr.start_date ASC, lr.id ASC`,
-      )
-      .all(user.team) as QueueRow[];
+    const rows = await sql<QueueRow[]>`
+      SELECT lr.id, lr.person_id, p.name AS person_name, lr.start_date, lr.end_date, lr.reason
+      FROM leave_requests lr JOIN people p ON p.id = lr.person_id
+      WHERE p.team = ${user.team} AND lr.status = 'pending'
+      ORDER BY lr.start_date ASC, lr.id ASC`;
     return rows.map((row) => ({
       id: row.id,
       personName: row.person_name,
@@ -59,12 +56,9 @@ export default defineHandler(async (event) => {
       throw createError({ statusCode: 400, statusMessage: "Choose approve or decline" });
     }
 
-    const row = db
-      .prepare(
-        `SELECT lr.id, lr.person_id, lr.status, p.team AS team
-         FROM leave_requests lr JOIN people p ON p.id = lr.person_id WHERE lr.id = ?`,
-      )
-      .get(id) as DecisionRow | undefined;
+    const [row] = await sql<DecisionRow[]>`
+      SELECT lr.id, lr.person_id, lr.status, p.team AS team
+      FROM leave_requests lr JOIN people p ON p.id = lr.person_id WHERE lr.id = ${id}`;
     if (!row || row.team !== user.team) throw createError({ statusCode: 404, statusMessage: "Request not found" });
     if (row.person_id === user.id) {
       throw createError({ statusCode: 403, statusMessage: "You can't approve your own request" });
@@ -74,20 +68,13 @@ export default defineHandler(async (event) => {
     }
 
     if (body.action === "approve") {
-      db.prepare("UPDATE leave_requests SET status = 'approved', decided_by = ?, decision_note = '' WHERE id = ?").run(
-        user.id,
-        id,
-      );
+      await sql`UPDATE leave_requests SET status = 'approved', decided_by = ${user.id}, decision_note = '' WHERE id = ${id}`;
       return { id, status: "approved" };
     }
 
     const note = typeof body.note === "string" ? body.note.trim() : "";
     if (!note) throw createError({ statusCode: 400, statusMessage: "Please add a note for the decline" });
-    db.prepare("UPDATE leave_requests SET status = 'declined', decided_by = ?, decision_note = ? WHERE id = ?").run(
-      user.id,
-      note,
-      id,
-    );
+    await sql`UPDATE leave_requests SET status = 'declined', decided_by = ${user.id}, decision_note = ${note} WHERE id = ${id}`;
     return { id, status: "declined" };
   }
 

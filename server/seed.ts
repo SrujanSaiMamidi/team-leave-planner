@@ -1,5 +1,7 @@
 import { randomBytes, scryptSync } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type postgres from "postgres";
+
+type Sql = postgres.Sql;
 
 const SAMPLE_PASSWORD = "LeavePlanner2025";
 const DAY = 86400000;
@@ -78,44 +80,37 @@ function isoDate(time: number): string {
   return new Date(time).toISOString().slice(0, 10);
 }
 
-export function seedIfEmpty(db: DatabaseSync): void {
-  const insertPerson = db.prepare(
-    "INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  );
-  const { count } = db.prepare("SELECT COUNT(*) AS count FROM people").get() as { count: number };
-  if (count === 0) seedSample(db, insertPerson);
+export async function seedIfEmpty(db: Sql): Promise<void> {
+  const [{ count }] = await db`SELECT COUNT(*)::int AS count FROM people`;
+  if (count === 0) await seedSample(db);
+
   for (const t of TEST_LOGINS) {
-    const exists = db.prepare("SELECT id FROM people WHERE email = ?").get(t.email);
+    const [exists] = await db`SELECT id FROM people WHERE email = ${t.email}`;
     if (!exists) {
-      insertPerson.run(t.name, t.email, hashPassword(TEST_PASSWORD), t.team, t.role, t.isAdmin ? 1 : 0, t.allowance);
+      await db`INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days)
+               VALUES (${t.name}, ${t.email}, ${hashPassword(TEST_PASSWORD)}, ${t.team}, ${t.role}, ${t.isAdmin ? 1 : 0}, ${t.allowance})`;
     }
   }
 }
 
-function seedSample(db: DatabaseSync, insertPerson: ReturnType<DatabaseSync["prepare"]>): void {
-  const findPerson = db.prepare("SELECT id FROM people WHERE email = ?");
-  const insertRequest = db.prepare(
-    "INSERT INTO leave_requests (person_id, start_date, end_date, reason, status, decision_note, decided_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  );
-
+async function seedSample(db: Sql): Promise<void> {
   const monday = mondayOfThisWeek();
   const passwordHash = hashPassword(SAMPLE_PASSWORD);
 
-  db.exec("BEGIN");
-  try {
+  await db.begin(async (tx) => {
     for (const p of PEOPLE) {
-      insertPerson.run(p.name, p.email, passwordHash, p.team, p.role, p.isAdmin ? 1 : 0, p.allowance);
+      await tx`INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days)
+               VALUES (${p.name}, ${p.email}, ${passwordHash}, ${p.team}, ${p.role}, ${p.isAdmin ? 1 : 0}, ${p.allowance})`;
     }
     for (const r of REQUESTS) {
-      const person = findPerson.get(r.email) as { id: number };
-      const decider = r.decidedBy ? (findPerson.get(r.decidedBy) as { id: number }).id : null;
+      const [person] = await tx`SELECT id FROM people WHERE email = ${r.email}`;
+      const decider = r.decidedBy
+        ? (await tx`SELECT id FROM people WHERE email = ${r.decidedBy}`)[0]?.id ?? null
+        : null;
       const start = monday + (r.weekOffset * 7 + r.startDay) * DAY;
       const end = monday + (r.weekOffset * 7 + r.endDay) * DAY;
-      insertRequest.run(person.id, isoDate(start), isoDate(end), r.reason, r.status, r.note ?? "", decider);
+      await tx`INSERT INTO leave_requests (person_id, start_date, end_date, reason, status, decision_note, decided_by)
+               VALUES (${person.id}, ${isoDate(start)}, ${isoDate(end)}, ${r.reason}, ${r.status}, ${r.note ?? ""}, ${decider})`;
     }
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  });
 }

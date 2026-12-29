@@ -7,13 +7,13 @@ import { balanceFor, cancelLeave, listLeave, requestLeave, todayIso } from "../l
 // POST /leave           -> request leave {startDate, endDate, reason}
 // POST /leave           -> cancel one of their own requests {cancelId}
 export default defineHandler(async (event) => {
-  const user = requireUser(event);
+  const user = await requireUser(event);
   const method = event.req.method;
 
   if (method === "GET") {
     const requestedYear = Number(getQuery(event).year);
     const year = Number.isInteger(requestedYear) && requestedYear > 0 ? requestedYear : Number(todayIso().slice(0, 4));
-    return { balance: balanceFor(user.id, year), requests: listLeave(user.id) };
+    return { balance: await balanceFor(user.id, year), requests: await listLeave(user.id) };
   }
 
   if (method === "POST") {

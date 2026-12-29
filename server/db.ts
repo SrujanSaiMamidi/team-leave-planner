@@ -1,11 +1,13 @@
-import { DatabaseSync } from "node:sqlite";
+import postgres from "postgres";
 import { SCHEMA } from "./db/schema";
 import { seedIfEmpty } from "./seed";
 
-// Keep this line exactly: tests run against a separate file, data.test.db,
-// which Bolt names in BOLT_DATABASE_FILE. Without it they would change data.db.
-export const db = new DatabaseSync(process.env.BOLT_DATABASE_FILE ?? "./data.db");
+// Neon Postgres, read from DATABASE_URL. Test runs set BOLT_DATABASE_URL to the
+// separate TEST_DATABASE_URL, so they never write to the app's own database.
+const url = process.env.BOLT_DATABASE_URL ?? process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is not set. Add it in settings.");
 
-db.exec("PRAGMA foreign_keys = ON");
-db.exec(SCHEMA);
-seedIfEmpty(db);
+export const sql = postgres(url, { ssl: "require", max: 5 });
+
+await sql.unsafe(SCHEMA);
+await seedIfEmpty(sql);

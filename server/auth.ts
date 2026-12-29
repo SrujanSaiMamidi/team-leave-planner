@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { createError, deleteCookie, getCookie, setCookie } from "nitro/h3";
 import type { H3Event } from "nitro/h3";
-import { db } from "./db";
+import { sql } from "./db";
 
 export const SESSION_COOKIE = "leave_session";
 const WEEK_SECONDS = 60 * 60 * 24 * 7;
@@ -36,8 +36,9 @@ export function toUser(row: PersonRow): User {
   };
 }
 
-export function findPersonByEmail(email: string): PersonRow | undefined {
-  return db.prepare("SELECT * FROM people WHERE email = ?").get(email) as PersonRow | undefined;
+export async function findPersonByEmail(email: string): Promise<PersonRow | undefined> {
+  const [row] = await sql<PersonRow[]>`SELECT * FROM people WHERE email = ${email}`;
+  return row;
 }
 
 export function hashPassword(password: string): string {
@@ -74,7 +75,7 @@ export function endSession(event: H3Event): void {
   deleteCookie(event, SESSION_COOKIE, { path: "/" });
 }
 
-export function currentUser(event: H3Event): User | null {
+export async function currentUser(event: H3Event): Promise<User | null> {
   const token = getCookie(event, SESSION_COOKIE);
   if (!token) return null;
   const [idPart, signature] = token.split(".");
@@ -85,14 +86,12 @@ export function currentUser(event: H3Event): User | null {
   const given = Buffer.from(signature);
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
 
-  const row = db
-    .prepare("SELECT * FROM people WHERE id = ?")
-    .get(id) as PersonRow | undefined;
+  const [row] = await sql<PersonRow[]>`SELECT * FROM people WHERE id = ${id}`;
   return row ? toUser(row) : null;
 }
 
-export function requireUser(event: H3Event): User {
-  const user = currentUser(event);
+export async function requireUser(event: H3Event): Promise<User> {
+  const user = await currentUser(event);
   if (!user) throw createError({ statusCode: 401, statusMessage: "Please sign in" });
   return user;
 }
