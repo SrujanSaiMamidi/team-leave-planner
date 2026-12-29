@@ -6,7 +6,9 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AppShell } from "@/components/layout/AppShell";
 import { AccountFooter, navFor } from "@/components/layout/Nav";
 import { RequireSignIn, useAuth } from "@/lib/auth";
+import Admin from "./pages/Admin";
 import Approvals from "./pages/Approvals";
+import Calendar from "./pages/Calendar";
 import Index from "./pages/Index";
 import MyLeave from "./pages/MyLeave";
 import NotFound from "./pages/NotFound";
@@ -23,6 +25,8 @@ function SignedIn() {
         <Route path="/" element={<Index />} />
         <Route path="/my-leave" element={<MyLeave />} />
         <Route path="/approvals" element={<Approvals />} />
+        <Route path="/calendar" element={<Calendar />} />
+        <Route path="/admin" element={<Admin />} />
         {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
         <Route path="*" element={<NotFound />} />
       </Routes>
