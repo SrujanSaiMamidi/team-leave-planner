@@ -45,7 +45,14 @@ async function call<T>(body?: unknown): Promise<T> {
   return JSON.parse(text) as T;
 }
 
-const emptyForm = { name: "", email: "", team: "", role: "member" as "member" | "manager", allowance: "25" };
+const emptyForm = {
+  name: "",
+  email: "",
+  team: "",
+  role: "member" as "member" | "manager",
+  allowance: "25",
+  password: "",
+};
 
 function AllowanceEditor({ person }: { person: PersonRow }) {
   const queryClient = useQueryClient();
@@ -99,6 +106,7 @@ export default function Admin() {
         team: form.team,
         role: form.role,
         allowance: Number(form.allowance),
+        password: form.password,
       }),
     onSuccess: (person) => {
       setFormError(undefined);
@@ -132,7 +140,7 @@ export default function Admin() {
       <Card>
         <CardContent className="p-5">
           <form
-            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5"
+            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6"
             onSubmit={(e) => {
               e.preventDefault();
               create.mutate();
@@ -173,7 +181,17 @@ export default function Admin() {
                 onChange={(e) => setForm({ ...form, allowance: e.target.value })}
               />
             </div>
-            <div className="sm:col-span-2 lg:col-span-5 flex items-center gap-3">
+            <div className="space-y-1">
+              <label htmlFor="person-password" className="text-sm font-medium">Starting password</label>
+              <Input
+                id="person-password"
+                type="password"
+                autoComplete="new-password"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+              />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-6 flex items-center gap-3">
               <Button type="submit" disabled={create.isPending}>Add person</Button>
               {formError ? (
                 <p role="alert" className="text-sm text-destructive">{formError}</p>

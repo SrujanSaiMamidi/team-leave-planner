@@ -1,6 +1,6 @@
 import { defineHandler } from "nitro";
 import { createError, readBody, getQuery } from "nitro/h3";
-import { requireUser } from "../../auth";
+import { hashPassword, requireUser } from "../../auth";
 import { db } from "../../db";
 import { balanceFor, todayIso, yearOf } from "../../leave";
 
@@ -73,13 +73,16 @@ export default defineHandler(async (event) => {
       if (allowance === null || allowance < 0 || allowance > 366) {
         throw createError({ statusCode: 400, statusMessage: "Allowance must be a whole number of days" });
       }
+      const password = typeof body.password === "string" ? body.password : "";
+      if (password.length < 8) {
+        throw createError({ statusCode: 400, statusMessage: "Password must be at least 8 characters" });
+      }
       if (db.prepare("SELECT id FROM people WHERE email = ?").get(email)) {
         throw createError({ statusCode: 409, statusMessage: "That email is already in use" });
       }
-      // No password is set here. The person cannot sign in until one is set.
       const result = db
-        .prepare("INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days) VALUES (?, ?, '', ?, ?, 0, ?)")
-        .run(name, email, team, role, allowance);
+        .prepare("INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days) VALUES (?, ?, ?, ?, ?, 0, ?)")
+        .run(name, email, hashPassword(password), team, role, allowance);
       return { id: Number(result.lastInsertRowid), name, email, team, role, allowance };
     }
 

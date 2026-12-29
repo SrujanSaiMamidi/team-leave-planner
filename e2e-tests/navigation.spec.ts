@@ -34,6 +34,15 @@ test("an admin sees the people link and it opens the people page [R7.1]", async 
   await expect(page.getByRole("heading", { name: "People and allowances" })).toBeVisible();
 });
 
+test("after sign out, opening a page sends the visitor to sign in [R1.3]", async ({ page }) => {
+  await signIn(page, MEMBER);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/login");
+  await page.goto("/my-leave");
+  await expect(page).toHaveURL("/login");
+  await expect(page.getByLabel("Email")).toBeVisible();
+});
+
 test("the team calendar link opens the calendar [R6.1]", async ({ page }) => {
   await signIn(page, MEMBER);
   await page.getByRole("link", { name: "Team calendar" }).click();
