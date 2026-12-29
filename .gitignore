@@ -38,3 +38,5 @@ data.test.db
 data.test.db-wal
 data.test.db-shm
 .bolt/
+.env
+.env.local

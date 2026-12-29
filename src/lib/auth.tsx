@@ -1,59 +1,95 @@
 /**
- * Sign-in for an app that keeps its own users (Supabase and Neon have their
- * own). Signing in or out shows on every screen at once, and is kept between
- * visits.
+ * Sign-in for the app's own people. The server checks the password and keeps the
+ * session in a cookie; this file only asks the server who is signed in.
  *
- *   // src/App.tsx: the sign-in page is open to everyone, the rest needs a user
- *   <Routes>
- *     <Route path="/login" element={<Login />} />
- *     <Route path="/*" element={<RequireSignIn><AppShell ...>...</AppShell></RequireSignIn>} />
- *   </Routes>
+ *   // src/App.tsx: the sign-in page is open to everyone, the rest needs a person
+ *   <Route path="/login" element={<SignIn />} />
+ *   <Route path="/*" element={<RequireSignIn><SignedIn /></RequireSignIn>} />
  *
- *   // the sign-in button on the Login page: on to where they were going
- *   const navigate = useNavigate();
- *   const location = useLocation();
- *   signIn({ name: "Alex Morgan", email: "alex@example.com", role: "admin" });
- *   navigate(location.state?.from ?? "/");
- *
- *   // anywhere: who is signed in (null when nobody is), and signing out
- *   const user = useUser();
- *   <Button onClick={signOut}>Sign out</Button>
- *
- * This decides what the screens show. It is not protection: anyone can change
- * what their own browser stores. When the app has a server, anything private
- * is checked there too.
+ *   const { user, isLoading, login, logout } = useAuth();
+ *   login.mutateAsync({ email, password });   // throws "Email or password is incorrect"
+ *   logout.mutate();
  */
 import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { createStore } from "@/lib/store";
+import { ErrorState } from "@/components/states/ErrorState";
+import { LoadingState } from "@/components/states/LoadingState";
 
 export interface User {
+  id: number;
   name: string;
-  email?: string;
-  /** What this person may do, when the app has kinds of user. */
-  role?: string;
+  email: string;
+  team: string;
+  role: "member" | "manager";
+  isAdmin: boolean;
 }
 
-const session = createStore<User | null>("session", () => null);
+const ME_KEY = ["me"] as const;
 
-/** Who is signed in, or null. Redraws when that changes. */
-export function useUser(): User | null {
-  return session.use();
+async function fetchMe(): Promise<User | null> {
+  const res = await fetch("/api/auth/me");
+  if (!res.ok) throw new Error("Could not check sign-in");
+  const data = (await res.json()) as { user: User | null };
+  return data.user;
 }
 
-export function signIn(user: User): void {
-  session.set(user);
-}
+export function useAuth() {
+  const queryClient = useQueryClient();
 
-export function signOut(): void {
-  session.set(null);
+  const me = useQuery({ queryKey: ME_KEY, queryFn: fetchMe, retry: false });
+
+  const login = useMutation({
+    mutationFn: async ({ email, password }: { email: string; password: string }) => {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (res.status === 401) throw new Error("Email or password is incorrect");
+      if (!res.ok) throw new Error("Sign-in is not available right now. Please try again.");
+      return (await res.json()) as User;
+    },
+    onSuccess: (user) => queryClient.setQueryData(ME_KEY, user),
+  });
+
+  const logout = useMutation({
+    mutationFn: async () => {
+      await fetch("/api/auth/logout", { method: "POST" });
+    },
+    onSuccess: () => queryClient.setQueryData(ME_KEY, null),
+  });
+
+  return {
+    user: me.data ?? null,
+    isLoading: me.isPending,
+    loadError: me.error,
+    retry: me.refetch,
+    login,
+    logout,
+  };
 }
 
 /** Shows its content only to someone signed in; sends anyone else to /login. */
 export function RequireSignIn({ children }: { children: ReactNode }) {
-  const user = useUser();
+  const { user, isLoading, loadError, retry } = useAuth();
   const location = useLocation();
+
+  if (isLoading) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 py-12">
+        <LoadingState variant="list" count={2} />
+      </div>
+    );
+  }
+  if (loadError) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 py-12">
+        <ErrorState message="We could not check your sign-in. Please try again." onRetry={() => retry()} />
+      </div>
+    );
+  }
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
