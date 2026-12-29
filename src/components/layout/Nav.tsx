@@ -2,7 +2,7 @@
  * The sidebar's pages and the account footer with the signed-in person and Sign out.
  * Pages are listed here by role.
  */
-import { CalendarDays, Home, LogOut } from "lucide-react";
+import { CalendarDays, ClipboardCheck, Home, LogOut } from "lucide-react";
 
 import type { NavItem } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,13 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Home", href: "/", icon: Home },
   { label: "My leave", href: "/my-leave", icon: CalendarDays },
 ];
+
+// Managers also see the approval queue.
+export function navFor(user: User): NavItem[] {
+  return user.role === "manager"
+    ? [...NAV_ITEMS, { label: "Approvals", href: "/approvals", icon: ClipboardCheck }]
+    : NAV_ITEMS;
+}
 
 export function AccountFooter({ user }: { user: User }) {
   const { logout } = useAuth();

@@ -1,17 +1,26 @@
 import { test, expect, type Page } from "@playwright/test";
-import { DatabaseSync } from "node:sqlite";
+import { TEST_TAG, insertApproved, removeTestLeave } from "./support/leaveDb";
 
 const MEMBER = { email: "member@test.com", password: "Guest@123" };
 const DAY = 86400000;
 
+// A far-future Monday between March and July, so a few weeks of leave stay in one year.
 function freshMonday(): string {
-  const weeks = Math.floor(Math.random() * 1000);
-  return new Date(Date.UTC(2030, 0, 7) + weeks * 7 * DAY).toISOString().slice(0, 10);
+  const year = 2030 + Math.floor(Math.random() * 10);
+  const dayOffset = Math.floor(Math.random() * 120);
+  let ms = Date.UTC(year, 2, 1) + dayOffset * DAY;
+  while (new Date(ms).getUTCDay() !== 1) ms += DAY;
+  return new Date(ms).toISOString().slice(0, 10);
 }
 
 function addDays(isoDate: string, days: number): string {
   return new Date(Date.parse(`${isoDate}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
 }
+
+// Leave the shared database as the tests found it.
+test.afterEach(() => {
+  removeTestLeave(MEMBER.email);
+});
 
 async function signInInBrowser(page: Page) {
   await page.goto("/login");
@@ -19,18 +28,6 @@ async function signInInBrowser(page: Page) {
   await page.getByLabel("Password").fill(MEMBER.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL("/");
-}
-
-function insertApproved(personEmail: string, startDate: string, endDate: string): void {
-  const db = new DatabaseSync(process.env.BOLT_DATABASE_FILE ?? "./data.db");
-  try {
-    const person = db.prepare("SELECT id FROM people WHERE email = ?").get(personEmail) as { id: number };
-    db.prepare(
-      "INSERT INTO leave_requests (person_id, start_date, end_date, reason, status) VALUES (?, ?, ?, 'Seeded for test', 'approved')",
-    ).run(person.id, startDate, endDate);
-  } finally {
-    db.close();
-  }
 }
 
 test("the My leave page shows a loading state while the balance loads [R2.3]", async ({ page }) => {
@@ -57,7 +54,8 @@ test("the balance shows total, used, pending and days left on My leave [R2.1]", 
   await signInInBrowser(page);
   await page.goto("/my-leave");
   const balance = page.getByRole("region", { name: "Leave balance" });
-  await expect(balance.getByText("Total days")).toBeVisible();
+  // A cold dev-server start can take a while before the first balance arrives.
+  await expect(balance.getByText("Total days")).toBeVisible({ timeout: 15000 });
   await expect(balance.getByText("Used by approved leave")).toBeVisible();
   await expect(balance.getByText("In pending requests")).toBeVisible();
   await expect(balance.getByText("Days left")).toBeVisible();
@@ -67,7 +65,7 @@ test("a request saved on My leave is shown at the top as pending [R3.1]", async 
   await signInInBrowser(page);
   await page.goto("/my-leave");
   const start = freshMonday();
-  const reason = `Visit family ${start}`;
+  const reason = `${TEST_TAG} Visit family ${start}`;
 
   await page.getByLabel("Start date").fill(start);
   await page.getByLabel("End date").fill(addDays(start, 2));
@@ -86,6 +84,6 @@ test("approved leave that has already started shows no cancel button [R4.3]", as
   await signInInBrowser(page);
   await page.goto("/my-leave");
   const row = page.locator("li", { hasText: "4 Mar 2024 to 8 Mar 2024" }).first();
-  await expect(row.getByText("Approved")).toBeVisible();
+  await expect(row.getByText("Approved", { exact: true })).toBeVisible();
   await expect(row.getByRole("button", { name: "Cancel" })).toHaveCount(0);
 });

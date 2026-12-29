@@ -1,13 +1,17 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
-import { DatabaseSync } from "node:sqlite";
+import { TEST_TAG, insertApproved, removeTestLeave } from "./support/leaveDb";
 
 const MEMBER = { email: "member@test.com", password: "Guest@123" };
 const DAY = 86400000;
 
-// Each test uses its own far-future week so runs do not clash with each other.
+// Each test uses its own far-future Monday so runs do not clash with each other.
+// It is kept between March and July so a few weeks of leave never cross a year end.
 function freshMonday(): string {
-  const weeks = Math.floor(Math.random() * 1000);
-  return new Date(Date.UTC(2030, 0, 7) + weeks * 7 * DAY).toISOString().slice(0, 10);
+  const year = 2030 + Math.floor(Math.random() * 10);
+  const dayOffset = Math.floor(Math.random() * 120);
+  let ms = Date.UTC(year, 2, 1) + dayOffset * DAY;
+  while (new Date(ms).getUTCDay() !== 1) ms += DAY;
+  return new Date(ms).toISOString().slice(0, 10);
 }
 
 function addDays(isoDate: string, days: number): string {
@@ -17,6 +21,11 @@ function addDays(isoDate: string, days: number): string {
 function yearOf(isoDate: string): number {
   return Number(isoDate.slice(0, 4));
 }
+
+// Leave the shared database as the tests found it.
+test.afterEach(() => {
+  removeTestLeave(MEMBER.email);
+});
 
 // The sign-in route lives under /api; leave routes live at /leave.
 async function signIn(request: APIRequestContext): Promise<number> {
@@ -42,35 +51,22 @@ async function listRequests(request: APIRequestContext, year: number): Promise<I
 }
 
 async function createLeave(request: APIRequestContext, startDate: string, endDate: string, reason: string) {
-  return request.post("/leave", { data: { startDate, endDate, reason } });
+  return request.post("/leave", { data: { startDate, endDate, reason: `${TEST_TAG} ${reason}` } });
 }
 
 async function cancel(request: APIRequestContext, id: number) {
   return request.post("/leave", { data: { cancelId: id } });
 }
 
-// Approved leave is granted by the manager queue (a later task), so the test
-// writes an approved row straight into the test database.
-function insertApproved(personId: number, startDate: string, endDate: string): void {
-  const db = new DatabaseSync(process.env.BOLT_DATABASE_FILE ?? "./data.db");
-  try {
-    db.prepare(
-      "INSERT INTO leave_requests (person_id, start_date, end_date, reason, status) VALUES (?, ?, ?, 'Seeded for test', 'approved')",
-    ).run(personId, startDate, endDate);
-  } finally {
-    db.close();
-  }
-}
-
 test("the balance shows total, used, pending and days left [R2.1]", async ({ request }) => {
-  const personId = await signIn(request);
+  await signIn(request);
   const start = freshMonday();
   const year = yearOf(start);
 
   const before = await balance(request, year);
   expect(before.daysLeft).toBe(before.totalDays - before.usedDays - before.pendingDays);
 
-  insertApproved(personId, start, addDays(start, 2));
+  insertApproved(MEMBER.email, start, addDays(start, 2));
   const withApproved = await balance(request, year);
   expect(withApproved.usedDays).toBe(before.usedDays + 3);
   expect(withApproved.daysLeft).toBe(before.daysLeft - 3);
@@ -114,7 +110,7 @@ test("an end date before the start date is refused [R3.2]", async ({ request }) 
 test("a blank reason is refused [R3.3]", async ({ request }) => {
   await signIn(request);
   const start = freshMonday();
-  const response = await createLeave(request, start, addDays(start, 1), "   ");
+  const response = await request.post("/leave", { data: { startDate: start, endDate: addDays(start, 1), reason: "   " } });
   expect(response.status()).toBe(400);
   expect(await response.text()).toContain("Please give a reason");
 });
@@ -186,10 +182,10 @@ test("a pending request can be cancelled and its days are freed [R4.1]", async (
 });
 
 test("approved leave that has not started can be cancelled and gives its days back [R4.2]", async ({ request }) => {
-  const personId = await signIn(request);
+  await signIn(request);
   const start = freshMonday();
   const year = yearOf(start);
-  insertApproved(personId, start, addDays(start, 2));
+  insertApproved(MEMBER.email, start, addDays(start, 2));
   const withLeave = await balance(request, year);
 
   const leave = (await listRequests(request, year)).find((r) => r.startDate === start && r.status === "approved");
@@ -205,9 +201,9 @@ test("approved leave that has not started can be cancelled and gives its days ba
 });
 
 test("approved leave that has already started cannot be cancelled [R4.3]", async ({ request }) => {
-  const personId = await signIn(request);
+  await signIn(request);
   const started = "2024-03-04";
-  insertApproved(personId, started, "2024-03-08");
+  insertApproved(MEMBER.email, started, "2024-03-08");
 
   const leave = (await listRequests(request, 2024)).find((r) => r.startDate === started && r.status === "approved");
   expect(leave).toBeDefined();

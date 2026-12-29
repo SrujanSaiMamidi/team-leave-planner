@@ -4,8 +4,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AppShell } from "@/components/layout/AppShell";
-import { AccountFooter, NAV_ITEMS } from "@/components/layout/Nav";
+import { AccountFooter, navFor } from "@/components/layout/Nav";
 import { RequireSignIn, useAuth } from "@/lib/auth";
+import Approvals from "./pages/Approvals";
 import Index from "./pages/Index";
 import MyLeave from "./pages/MyLeave";
 import NotFound from "./pages/NotFound";
@@ -17,10 +18,11 @@ function SignedIn() {
   const { user } = useAuth();
   if (!user) return null;
   return (
-    <AppShell appName="Team Leave Planner" layout="sidebar" nav={NAV_ITEMS} footer={<AccountFooter user={user} />}>
+    <AppShell appName="Team Leave Planner" layout="sidebar" nav={navFor(user)} footer={<AccountFooter user={user} />}>
       <Routes>
         <Route path="/" element={<Index />} />
         <Route path="/my-leave" element={<MyLeave />} />
+        <Route path="/approvals" element={<Approvals />} />
         {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
         <Route path="*" element={<NotFound />} />
       </Routes>
