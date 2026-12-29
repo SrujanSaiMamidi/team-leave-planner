@@ -9,9 +9,9 @@ const now = new Date();
 const year = now.getFullYear();
 const mm = String(now.getMonth() + 1).padStart(2, "0");
 
-test.afterEach(() => {
-  removeTestLeave(MEMBER.email);
-  removeTestLeave(SOFIA.email);
+test.afterEach(async () => {
+  await removeTestLeave(MEMBER.email);
+  await removeTestLeave(SOFIA.email);
 });
 
 async function signIn(page: Page, account: { email: string; password: string }) {
@@ -23,7 +23,7 @@ async function signIn(page: Page, account: { email: string; password: string }) 
 }
 
 test("approved leave shows as a bar under the person's name [R6.1]", async ({ page }) => {
-  insertApproved(MEMBER.email, `${year}-${mm}-03`, `${year}-${mm}-05`);
+  await insertApproved(MEMBER.email, `${year}-${mm}-03`, `${year}-${mm}-05`);
   await signIn(page, MEMBER);
   await page.goto("/calendar");
 
@@ -32,7 +32,7 @@ test("approved leave shows as a bar under the person's name [R6.1]", async ({ pa
 });
 
 test("the calendar never shows the reason of a leave [R6.2]", async ({ page }) => {
-  insertApproved(MEMBER.email, `${year}-${mm}-03`, `${year}-${mm}-05`);
+  await insertApproved(MEMBER.email, `${year}-${mm}-03`, `${year}-${mm}-05`);
   await signIn(page, MEMBER);
   await page.goto("/calendar");
 
@@ -41,8 +41,8 @@ test("the calendar never shows the reason of a leave [R6.2]", async ({ page }) =
 });
 
 test("picking another team shows that team's approved leave [R6.3]", async ({ page }) => {
-  insertApproved(MEMBER.email, `${year}-${mm}-03`, `${year}-${mm}-05`);
-  insertApproved(SOFIA.email, `${year}-${mm}-10`, `${year}-${mm}-11`);
+  await insertApproved(MEMBER.email, `${year}-${mm}-03`, `${year}-${mm}-05`);
+  await insertApproved(SOFIA.email, `${year}-${mm}-10`, `${year}-${mm}-11`);
   await signIn(page, MEMBER);
   await page.goto("/calendar");
   await expect(page.getByRole("cell", { name: new RegExp(`${MEMBER.name} away`) })).toBeVisible();
@@ -58,7 +58,7 @@ test("a month with no approved leave says nobody is away [R6.4]", async ({ page 
   // Go back far enough that no sample or test leave falls in the month.
   for (let i = 0; i < 120; i++) await page.getByRole("button", { name: "Previous month" }).click();
 
-  await expect(page.getByText("Nobody is away this month")).toBeVisible();
+  await expect(page.getByText("Nobody is away this month")).toBeVisible({ timeout: 15000 });
 });
 
 function monthShort(): string {

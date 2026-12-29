@@ -1,24 +1,21 @@
 import { test, expect, type Page } from "@playwright/test";
-import { DatabaseSync } from "node:sqlite";
+import { withTestDb } from "./support/leaveDb";
 
 const ADMIN = { email: "admin@test.com", password: "Guest@123" };
 const MEMBER = { email: "member@test.com", name: "Test Member" };
 const NEW_PASSWORD = "Starter#2025";
 
-function dbFile(): string {
-  return process.env.BOLT_DATABASE_FILE ?? "./data.db";
-}
+test.beforeAll(async ({ request }) => {
+  await request.get("/api/auth/me");
+});
 
 // Puts the test member's allowance back to the seeded value and removes people
 // the tests added, so the next run starts from the same data.
-test.afterEach(() => {
-  const db = new DatabaseSync(dbFile());
-  try {
-    db.prepare("UPDATE people SET allowance_days = 25 WHERE email = ?").run(MEMBER.email);
-    db.prepare("DELETE FROM people WHERE email LIKE 'e2e-admin-%'").run();
-  } finally {
-    db.close();
-  }
+test.afterEach(async () => {
+  await withTestDb(async (sql) => {
+    await sql`UPDATE people SET allowance_days = 25 WHERE email = ${MEMBER.email}`;
+    await sql`DELETE FROM people WHERE email LIKE 'e2e-admin-%'`;
+  });
 });
 
 async function signIn(page: Page, account: { email: string; password: string }) {
@@ -45,7 +42,7 @@ test("an admin adds a person who can then sign in with the starting password [R7
   await fillNewPerson(page, email, NEW_PASSWORD);
   await page.getByRole("button", { name: "Add person" }).click();
 
-  await expect(page.getByRole("status")).toContainText("E2E Admin Added was added.");
+  await expect(page.getByText("E2E Admin Added was added.")).toBeVisible();
   await expect(page.locator("tr", { hasText: email })).toBeVisible();
 
   // A separate browser session signs in as the new person with the starting password.
@@ -83,8 +80,11 @@ test("changing an allowance updates days left [R7.3]", async ({ page }) => {
 
   const row = page.locator("tr", { hasText: MEMBER.email });
   await expect(row.getByLabel(`Allowance for ${MEMBER.name}`)).toHaveValue("25");
+  const initialUsed = Number(await row.locator("td").nth(4).innerText());
+  const initialPending = Number(await row.locator("td").nth(5).innerText());
   await row.getByLabel(`Allowance for ${MEMBER.name}`).fill("30");
   await row.getByRole("button", { name: "Save" }).click();
+  await expect(row.locator("td").nth(6)).toHaveText(String(30 - initialUsed - initialPending));
 
   await page.reload();
   const reloaded = page.locator("tr", { hasText: MEMBER.email });

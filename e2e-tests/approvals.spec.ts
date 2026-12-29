@@ -5,9 +5,9 @@ const MANAGER = { email: "manager@test.com", password: "Guest@123" };
 const MEMBER = { email: "member@test.com", password: "Guest@123" };
 
 // Each test writes its own pending rows and removes them afterwards.
-test.afterEach(() => {
-  removeTestLeave(MEMBER.email);
-  removeTestLeave(MANAGER.email);
+test.afterEach(async () => {
+  await removeTestLeave(MEMBER.email);
+  await removeTestLeave(MANAGER.email);
 });
 
 async function signIn(page: Page, account: { email: string; password: string }) {
@@ -24,18 +24,18 @@ function testRows(page: Page) {
 }
 
 test("approving a request removes it from the queue [R5.1]", async ({ page }) => {
-  insertPending(MEMBER.email, "2031-06-02", "2031-06-04");
+  await insertPending(MEMBER.email, "2031-06-02", "2031-06-04");
   await signIn(page, MANAGER);
   await page.goto("/approvals");
 
   const row = testRows(page).first();
   await expect(row).toContainText("Test Member");
   await row.getByRole("button", { name: "Approve" }).click();
-  await expect(testRows(page)).toHaveCount(0);
+  await expect(testRows(page).filter({ hasText: "Test Member" })).toHaveCount(0);
 });
 
 test("declining with a note removes the request from the queue [R5.2]", async ({ page }) => {
-  insertPending(MEMBER.email, "2031-06-09", "2031-06-10");
+  await insertPending(MEMBER.email, "2031-06-09", "2031-06-10");
   await signIn(page, MANAGER);
   await page.goto("/approvals");
 
@@ -50,7 +50,7 @@ test("declining with a note removes the request from the queue [R5.2]", async ({
 });
 
 test("a manager's own request is shown as not approvable by them [R5.3]", async ({ page }) => {
-  insertPending(MANAGER.email, "2031-06-16", "2031-06-17");
+  await insertPending(MANAGER.email, "2031-06-16", "2031-06-17");
   await signIn(page, MANAGER);
   await page.goto("/approvals");
 

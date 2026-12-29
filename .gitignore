@@ -40,3 +40,6 @@ data.test.db-shm
 .bolt/
 .env
 .env.local
+.neon
+data/
+*.tsbuildinfo

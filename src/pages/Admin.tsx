@@ -2,16 +2,25 @@
  * Admin page: add people, set their team, role and yearly allowance, and see
  * every balance. Only admins can open it.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, Loader2, UserPlus, Users } from "lucide-react";
+import { toast } from "sonner";
 
-import { useAuth } from "@/lib/auth";
+import { PageContainer } from "@/components/layout/PageContainer";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { Section } from "@/components/layout/Section";
+import { EmptyState } from "@/components/states/EmptyState";
 import { ErrorState } from "@/components/states/ErrorState";
 import { LoadingState } from "@/components/states/LoadingState";
-import { EmptyState } from "@/components/states/EmptyState";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useAuth } from "@/lib/auth";
+import { apiJson } from "@/lib/leave-ui";
 
 type PersonRow = {
   id: number;
@@ -25,26 +34,6 @@ type PersonRow = {
   daysLeft: number;
 };
 
-async function call<T>(body?: unknown): Promise<T> {
-  const res = await fetch("/api/people", {
-    method: body === undefined ? "GET" : "POST",
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
-  if (!res.ok) {
-    let message = "Something went wrong. Please try again.";
-    try {
-      const data = JSON.parse(text) as { statusMessage?: string; message?: string };
-      message = data.statusMessage ?? data.message ?? message;
-    } catch {
-      // Keep the generic message when the server did not send JSON.
-    }
-    throw new Error(message);
-  }
-  return JSON.parse(text) as T;
-}
-
 const emptyForm = {
   name: "",
   email: "",
@@ -57,10 +46,25 @@ const emptyForm = {
 function AllowanceEditor({ person }: { person: PersonRow }) {
   const queryClient = useQueryClient();
   const [value, setValue] = useState(String(person.allowance));
+
+  useEffect(() => {
+    setValue(String(person.allowance));
+  }, [person.allowance]);
+
   const save = useMutation({
-    mutationFn: () => call<{ id: number }>({ action: "allowance", id: person.id, allowance: Number(value) }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["people"] }),
+    mutationFn: () =>
+      apiJson<{ id: number; allowance: number }>("/api/people", {
+        action: "allowance",
+        id: person.id,
+        allowance: Number(value),
+      }),
+    onSuccess: (res) => {
+      toast.success(`Updated ${person.name}'s allowance to ${res.allowance} days.`);
+      queryClient.invalidateQueries({ queryKey: ["people"] });
+    },
+    onError: (error: Error) => toast.error(error.message),
   });
+
   return (
     <div className="flex items-center gap-2">
       <Input
@@ -70,7 +74,7 @@ function AllowanceEditor({ person }: { person: PersonRow }) {
         max={366}
         value={value}
         onChange={(e) => setValue(e.target.value)}
-        className="h-8 w-20"
+        className="h-8 w-20 tabular-nums"
       />
       <Button
         size="sm"
@@ -78,6 +82,7 @@ function AllowanceEditor({ person }: { person: PersonRow }) {
         onClick={() => save.mutate()}
         disabled={save.isPending || value === "" || Number(value) === person.allowance}
       >
+        {save.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
         Save
       </Button>
     </div>
@@ -93,13 +98,13 @@ export default function Admin() {
 
   const query = useQuery({
     queryKey: ["people"],
-    queryFn: () => call<PersonRow[]>(),
+    queryFn: () => apiJson<PersonRow[]>("/api/people"),
     enabled: user?.isAdmin === true,
   });
 
   const create = useMutation({
     mutationFn: () =>
-      call<{ name: string }>({
+      apiJson<{ name: string }>("/api/people", {
         action: "create",
         name: form.name,
         email: form.email,
@@ -109,9 +114,11 @@ export default function Admin() {
         password: form.password,
       }),
     onSuccess: (person) => {
+      const msg = `${person.name} was added.`;
       setFormError(undefined);
-      setSaved(`${person.name} was added.`);
+      setSaved(msg);
       setForm(emptyForm);
+      toast.success("Person added", { description: `${person.name} can now sign in.` });
       queryClient.invalidateQueries({ queryKey: ["people"] });
     },
     onError: (error: Error) => {
@@ -124,21 +131,34 @@ export default function Admin() {
 
   if (!user.isAdmin) {
     return (
-      <div className="mx-auto w-full max-w-4xl px-4 py-8">
-        <EmptyState title="Only admins can manage people" description="Ask an admin to add people or change allowances." />
-      </div>
+      <PageContainer>
+        <EmptyState
+          icon={Users}
+          title="Only admins can manage people"
+          description="Ask an admin to add people or change allowances."
+        />
+      </PageContainer>
     );
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-8 px-4 py-8">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">People and allowances</h1>
-        <p className="text-muted-foreground">Add people, set their team, role and yearly allowance, and see every balance.</p>
-      </div>
+    <PageContainer>
+      <PageHeader
+        title="People and allowances"
+        description="Add people, set their team, role and yearly allowance, and see every balance."
+      />
 
       <Card>
-        <CardContent className="p-5">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <UserPlus className="size-5 text-primary" aria-hidden="true" />
+            <span>Add person</span>
+          </CardTitle>
+          <CardDescription>
+            Give each new person a starting password of at least 8 characters so they can sign in.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
           <form
             className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6"
             onSubmit={(e) => {
@@ -146,32 +166,45 @@ export default function Admin() {
               create.mutate();
             }}
           >
-            <div className="space-y-1">
-              <label htmlFor="person-name" className="text-sm font-medium">Name</label>
-              <Input id="person-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <div className="space-y-1.5">
+              <Label htmlFor="person-name">Name</Label>
+              <Input
+                id="person-name"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
             </div>
-            <div className="space-y-1">
-              <label htmlFor="person-email" className="text-sm font-medium">Email</label>
-              <Input id="person-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            <div className="space-y-1.5">
+              <Label htmlFor="person-email">Email</Label>
+              <Input
+                id="person-email"
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
             </div>
-            <div className="space-y-1">
-              <label htmlFor="person-team" className="text-sm font-medium">Team</label>
-              <Input id="person-team" value={form.team} onChange={(e) => setForm({ ...form, team: e.target.value })} />
+            <div className="space-y-1.5">
+              <Label htmlFor="person-team">Team</Label>
+              <Input
+                id="person-team"
+                value={form.team}
+                onChange={(e) => setForm({ ...form, team: e.target.value })}
+              />
             </div>
-            <div className="space-y-1">
-              <label htmlFor="person-role" className="text-sm font-medium">Role</label>
+            <div className="space-y-1.5">
+              <Label htmlFor="person-role">Role</Label>
               <select
                 id="person-role"
                 value={form.role}
                 onChange={(e) => setForm({ ...form, role: e.target.value as "member" | "manager" })}
-                className="block h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                className="block h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <option value="member">Member</option>
                 <option value="manager">Manager</option>
               </select>
             </div>
-            <div className="space-y-1">
-              <label htmlFor="person-allowance" className="text-sm font-medium">Yearly allowance (days)</label>
+            <div className="space-y-1.5">
+              <Label htmlFor="person-allowance">Yearly allowance (days)</Label>
               <Input
                 id="person-allowance"
                 type="number"
@@ -181,8 +214,8 @@ export default function Admin() {
                 onChange={(e) => setForm({ ...form, allowance: e.target.value })}
               />
             </div>
-            <div className="space-y-1">
-              <label htmlFor="person-password" className="text-sm font-medium">Starting password</label>
+            <div className="space-y-1.5">
+              <Label htmlFor="person-password">Starting password</Label>
               <Input
                 id="person-password"
                 type="password"
@@ -191,59 +224,91 @@ export default function Admin() {
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
               />
             </div>
-            <div className="sm:col-span-2 lg:col-span-6 flex items-center gap-3">
-              <Button type="submit" disabled={create.isPending}>Add person</Button>
+            <div className="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-6">
+              <Button type="submit" disabled={create.isPending}>
+                {create.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+                Add person
+              </Button>
               {formError ? (
-                <p role="alert" className="text-sm text-destructive">{formError}</p>
+                <p
+                  role="alert"
+                  className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-sm text-destructive"
+                >
+                  {formError}
+                </p>
               ) : saved ? (
-                <p role="status" className="text-sm text-muted-foreground">{saved}</p>
+                <p
+                  role="status"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300/70 bg-emerald-50 px-3 py-1.5 text-sm text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-200"
+                >
+                  <CheckCircle2 className="size-4" aria-hidden="true" />
+                  <span>{saved}</span>
+                </p>
               ) : null}
             </div>
           </form>
         </CardContent>
       </Card>
 
-      {query.isPending ? (
-        <LoadingState variant="list" count={4} />
-      ) : query.isError ? (
-        <ErrorState message={query.error.message} onRetry={() => query.refetch()} />
-      ) : query.data.length === 0 ? (
-        <EmptyState title="No people yet" description="Add the first person with the form above." />
-      ) : (
-        <section aria-label="Balances" className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b text-left text-muted-foreground">
-                <th className="px-3 py-2 font-medium">Name</th>
-                <th className="px-3 py-2 font-medium">Team</th>
-                <th className="px-3 py-2 font-medium">Role</th>
-                <th className="px-3 py-2 font-medium">Allowance</th>
-                <th className="px-3 py-2 font-medium">Used</th>
-                <th className="px-3 py-2 font-medium">Pending</th>
-                <th className="px-3 py-2 font-medium">Days left</th>
-              </tr>
-            </thead>
-            <tbody>
-              {query.data.map((person) => (
-                <tr key={person.id} className="border-b">
-                  <td className="px-3 py-2">
-                    <p className="font-medium">{person.name}</p>
-                    <p className="text-xs text-muted-foreground">{person.email}</p>
-                  </td>
-                  <td className="px-3 py-2">{person.team}</td>
-                  <td className="px-3 py-2 capitalize">{person.role}</td>
-                  <td className="px-3 py-2">
-                    <AllowanceEditor person={person} />
-                  </td>
-                  <td className="px-3 py-2">{person.usedDays}</td>
-                  <td className="px-3 py-2">{person.pendingDays}</td>
-                  <td className="px-3 py-2 font-medium">{person.daysLeft}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
-    </div>
+      <Section title="Team balances" description="Adjust yearly allowances and monitor used or pending days.">
+        {query.isPending ? (
+          <LoadingState variant="table" count={5} />
+        ) : query.isError ? (
+          <ErrorState message={query.error.message} onRetry={() => query.refetch()} />
+        ) : query.data.length === 0 ? (
+          <EmptyState
+            icon={Users}
+            title="No people yet"
+            description="Add the first person with the form above."
+          />
+        ) : (
+          <section aria-label="Balances">
+            <Card className="overflow-hidden">
+              <Table>
+                <TableHeader className="bg-muted/50">
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Team</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Allowance</TableHead>
+                    <TableHead className="text-right">Used</TableHead>
+                    <TableHead className="text-right">Pending</TableHead>
+                    <TableHead className="text-right">Days left</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {query.data.map((person) => (
+                    <TableRow key={person.id}>
+                      <TableCell>
+                        <p className="font-medium text-foreground">{person.name}</p>
+                        <p className="text-xs text-muted-foreground">{person.email}</p>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="secondary" className="font-normal">
+                          {person.team}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={person.role === "manager" ? "default" : "outline"} className="capitalize">
+                          {person.role}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <AllowanceEditor person={person} />
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{person.usedDays}</TableCell>
+                      <TableCell className="text-right tabular-nums">{person.pendingDays}</TableCell>
+                      <TableCell className="text-right font-semibold tabular-nums text-primary">
+                        {person.daysLeft}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Card>
+          </section>
+        )}
+      </Section>
+    </PageContainer>
   );
 }

@@ -5,8 +5,11 @@
 import { CalendarDays, ClipboardCheck, Home, LogOut, Users, UsersRound } from "lucide-react";
 
 import type { NavItem } from "@/components/layout/AppShell";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { type User, useAuth } from "@/lib/auth";
+import { initialsOf } from "@/lib/leave-ui";
 
 export const NAV_ITEMS: NavItem[] = [
   { label: "Home", href: "/", icon: Home },
@@ -25,21 +28,40 @@ export function navFor(user: User): NavItem[] {
 export function AccountFooter({ user }: { user: User }) {
   const { logout } = useAuth();
   return (
-    <div className="flex items-center justify-between gap-2 p-2">
-      <div className="min-w-0">
-        <p className="truncate text-sm font-medium">{user.name}</p>
-        <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+    <div className="space-y-2 p-1">
+      <div className="flex items-center gap-2.5 rounded-md bg-sidebar-accent/50 p-2">
+        <Avatar className="size-8 border border-sidebar-border">
+          <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">
+            {initialsOf(user.name)}
+          </AvatarFallback>
+        </Avatar>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-sidebar-foreground">{user.name}</p>
+          <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+        </div>
       </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => logout.mutate()}
-        disabled={logout.isPending}
-        className="shrink-0"
-      >
-        <LogOut className="size-4" />
-        Sign out
-      </Button>
+      <div className="flex items-center justify-between gap-2 px-1">
+        <div className="flex items-center gap-1.5">
+          <Badge variant="outline" className="text-[11px] font-medium capitalize">
+            {user.role}
+          </Badge>
+          {user.isAdmin ? (
+            <Badge variant="secondary" className="text-[11px] font-medium">
+              Admin
+            </Badge>
+          ) : null}
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => logout.mutate()}
+          disabled={logout.isPending}
+          className="h-8 shrink-0 px-2.5 text-muted-foreground hover:text-foreground"
+        >
+          <LogOut className="size-4" />
+          Sign out
+        </Button>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { createError } from "nitro/h3";
+import type postgres from "postgres";
 import { sql } from "./db";
 import type { User } from "./auth";
 
@@ -32,6 +33,8 @@ export type Balance = {
   pendingDays: number;
   daysLeft: number;
 };
+
+type DbQuery = postgres.Sql;
 
 const DAY = 86400000;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -68,13 +71,19 @@ export function countWorkingDays(startDate: string, endDate: string): number {
   return count;
 }
 
-// A year's balance counts requests by their start date. Pending and approved
-// requests use days; declined and cancelled requests give them back.
-export async function balanceFor(personId: number, year: number): Promise<Balance> {
-  const [person] = await sql<{ allowance_days: number }[]>`SELECT allowance_days FROM people WHERE id = ${personId}`;
-  const totalDays = person?.allowance_days ?? 0;
+async function computeBalance(
+  db: DbQuery,
+  personId: number,
+  year: number,
+  allowanceDays?: number,
+): Promise<Balance> {
+  let totalDays = allowanceDays;
+  if (totalDays === undefined) {
+    const [person] = await db<{ allowance_days: number }[]>`SELECT allowance_days FROM people WHERE id = ${personId}`;
+    totalDays = person?.allowance_days ?? 0;
+  }
 
-  const rows = await sql<{ start_date: string; end_date: string; status: LeaveStatus }[]>`
+  const rows = await db<{ start_date: string; end_date: string; status: LeaveStatus }[]>`
     SELECT start_date, end_date, status FROM leave_requests
     WHERE person_id = ${personId} AND status IN ('pending', 'approved')
       AND start_date >= ${`${year}-01-01`} AND start_date < ${`${year + 1}-01-01`}`;
@@ -88,6 +97,12 @@ export async function balanceFor(personId: number, year: number): Promise<Balanc
   }
 
   return { year, totalDays, usedDays, pendingDays, daysLeft: totalDays - usedDays - pendingDays };
+}
+
+// A year's balance counts requests by their start date. Pending and approved
+// requests use days; declined and cancelled requests give them back.
+export async function balanceFor(personId: number, year: number): Promise<Balance> {
+  return computeBalance(sql, personId, year);
 }
 
 export async function listLeave(personId: number): Promise<LeaveItem[]> {
@@ -107,8 +122,8 @@ function toItem(row: LeaveRow): LeaveItem {
   };
 }
 
-async function findOverlap(personId: number, startDate: string, endDate: string): Promise<boolean> {
-  const rows = await sql`
+async function findOverlap(db: DbQuery, personId: number, startDate: string, endDate: string): Promise<boolean> {
+  const rows = await db`
     SELECT id FROM leave_requests
     WHERE person_id = ${personId} AND status IN ('pending', 'approved')
       AND start_date <= ${endDate} AND end_date >= ${startDate}
@@ -130,29 +145,50 @@ export async function requestLeave(
 
   const days = countWorkingDays(startDate, endDate);
   if (days === 0) fail(400, "Pick at least one weekday");
-  if (await findOverlap(user.id, startDate, endDate)) fail(409, "These dates overlap an existing request");
-  if (days > (await balanceFor(user.id, yearOf(startDate))).daysLeft) fail(400, "Not enough leave days left");
 
-  const [row] = await sql<LeaveRow[]>`
-    INSERT INTO leave_requests (person_id, start_date, end_date, reason, status)
-    VALUES (${user.id}, ${startDate}, ${endDate}, ${reason}, 'pending')
-    RETURNING *`;
-  return toItem(row);
+  // Lock the person's row in a transaction so simultaneous requests serialize
+  // their overlap and balance checks before inserting.
+  return sql.begin(async (tx) => {
+    const db = tx as unknown as DbQuery;
+    const [person] = await db<{ allowance_days: number }[]>`
+      SELECT allowance_days FROM people WHERE id = ${user.id} FOR UPDATE`;
+    if (!person) fail(404, "Person not found");
+
+    if (await findOverlap(db, user.id, startDate, endDate)) {
+      fail(409, "These dates overlap an existing request");
+    }
+
+    const currentBalance = await computeBalance(db, user.id, yearOf(startDate), person.allowance_days);
+    if (days > currentBalance.daysLeft) {
+      fail(400, "Not enough leave days left");
+    }
+
+    const [row] = await db<LeaveRow[]>`
+      INSERT INTO leave_requests (person_id, start_date, end_date, reason, status)
+      VALUES (${user.id}, ${startDate}, ${endDate}, ${reason}, 'pending')
+      RETURNING *`;
+    return toItem(row);
+  });
 }
 
 // Only the person who made a request can cancel it: a pending request, or
 // approved leave that has not started yet.
 export async function cancelLeave(user: User, id: number): Promise<LeaveItem> {
-  const [row] = await sql<LeaveRow[]>`SELECT * FROM leave_requests WHERE id = ${id} AND person_id = ${user.id}`;
-  if (!row) fail(404, "Request not found");
+  return sql.begin(async (tx) => {
+    const db = tx as unknown as DbQuery;
+    const [row] = await db<LeaveRow[]>`
+      SELECT * FROM leave_requests WHERE id = ${id} AND person_id = ${user.id} FOR UPDATE`;
+    if (!row) fail(404, "Request not found");
 
-  const cancellable =
-    row.status === "pending" || (row.status === "approved" && row.start_date > todayIso());
-  if (!cancellable) {
-    if (row.status === "approved") fail(409, "This leave has already started and can't be cancelled");
-    fail(409, "This request can't be cancelled");
-  }
+    const cancellable =
+      row.status === "pending" || (row.status === "approved" && row.start_date > todayIso());
+    if (!cancellable) {
+      if (row.status === "approved") fail(409, "This leave has already started and can't be cancelled");
+      fail(409, "This request can't be cancelled");
+    }
 
-  await sql`UPDATE leave_requests SET status = 'cancelled' WHERE id = ${id}`;
-  return toItem({ ...row, status: "cancelled" });
+    const [updated] = await db<LeaveRow[]>`
+      UPDATE leave_requests SET status = 'cancelled' WHERE id = ${id} RETURNING *`;
+    return toItem(updated);
+  });
 }

@@ -49,3 +49,19 @@ test("the team calendar link opens the calendar [R6.1]", async ({ page }) => {
   await expect(page).toHaveURL("/calendar");
   await expect(page.getByRole("heading", { name: "Team calendar" })).toBeVisible();
 });
+
+test("home shows the leave summary cards and the theme toggle persists dark mode", async ({ page }) => {
+  await signIn(page, MEMBER);
+  const summary = page.getByLabel("Leave summary");
+  await expect(summary.getByText("Total days")).toBeVisible({ timeout: 15000 });
+  await expect(summary.getByText("Used by approved leave")).toBeVisible();
+  await expect(summary.getByText("In pending requests")).toBeVisible();
+  await expect(summary.getByText("Days left")).toBeVisible();
+
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+});

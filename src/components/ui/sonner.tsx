@@ -1,12 +1,13 @@
 import { Toaster as Sonner } from "sonner";
+import { useTheme } from "@/lib/theme";
 
 type ToasterProps = React.ComponentProps<typeof Sonner>;
 
 const Toaster = ({ ...props }: ToasterProps) => {
+  const { theme } = useTheme();
   return (
     <Sonner
-      // The app is light only. "system" would follow a dark operating system.
-      theme="light"
+      theme={theme}
       className="toaster group"
       toastOptions={{
         classNames: {

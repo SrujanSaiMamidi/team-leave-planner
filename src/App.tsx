@@ -6,6 +6,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AppShell } from "@/components/layout/AppShell";
 import { AccountFooter, navFor } from "@/components/layout/Nav";
 import { RequireSignIn, useAuth } from "@/lib/auth";
+import { ThemeProvider, ThemeToggle } from "@/lib/theme";
 import Admin from "./pages/Admin";
 import Approvals from "./pages/Approvals";
 import Calendar from "./pages/Calendar";
@@ -20,13 +21,19 @@ function SignedIn() {
   const { user } = useAuth();
   if (!user) return null;
   return (
-    <AppShell appName="Team Leave Planner" layout="sidebar" nav={navFor(user)} footer={<AccountFooter user={user} />}>
+    <AppShell
+      appName="Team Leave Planner"
+      layout="sidebar"
+      nav={navFor(user)}
+      footer={<AccountFooter user={user} />}
+      topBar={<ThemeToggle />}
+    >
       <Routes>
         <Route path="/" element={<Index />} />
         <Route path="/my-leave" element={<MyLeave />} />
-        <Route path="/approvals" element={<Approvals />} />
+        <Route path="/approvals" element={user.role === "manager" ? <Approvals /> : <NotFound />} />
         <Route path="/calendar" element={<Calendar />} />
-        <Route path="/admin" element={<Admin />} />
+        <Route path="/admin" element={user.isAdmin ? <Admin /> : <NotFound />} />
         {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
         <Route path="*" element={<NotFound />} />
       </Routes>
@@ -35,25 +42,27 @@ function SignedIn() {
 }
 
 const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<SignIn />} />
-          <Route
-            path="/*"
-            element={
-              <RequireSignIn>
-                <SignedIn />
-              </RequireSignIn>
-            }
-          />
-        </Routes>
-      </BrowserRouter>
-    </TooltipProvider>
-  </QueryClientProvider>
+  <ThemeProvider>
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <BrowserRouter>
+          <Routes>
+            <Route path="/login" element={<SignIn />} />
+            <Route
+              path="/*"
+              element={
+                <RequireSignIn>
+                  <SignedIn />
+                </RequireSignIn>
+              }
+            />
+          </Routes>
+        </BrowserRouter>
+      </TooltipProvider>
+    </QueryClientProvider>
+  </ThemeProvider>
 );
 
 export default App;

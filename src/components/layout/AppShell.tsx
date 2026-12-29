@@ -1,25 +1,3 @@
-/**
- * The frame of the whole app. Three layouts, chosen with the `layout` prop:
- *
- *   "sidebar"  a side menu with the app's pages, and a top bar with a button that
- *              opens the menu on small screens. For apps with several screens.
- *   "topbar"   the pages as links along the top. For a few screens and wide content.
- *   "focused"  one centered column and no menu. For a single-purpose tool or form.
- *
- * Use the layout named in the approved blueprint. With none named, use "sidebar".
- * Use AppShell ONCE, in src/App.tsx, around the routes:
- *
- *   <AppShell layout="sidebar" appName="Consultant Hub" nav={[
- *     { label: "Dashboard", href: "/", icon: LayoutDashboard },
- *     { label: "Consultants", href: "/consultants", icon: Users },
- *   ]}>
- *     <Routes>...</Routes>
- *   </AppShell>
- *
- * Every page inside it starts with <PageHeader> inside <PageContainer>. Add a page
- * by adding one entry to `nav` and one <Route>. Icons come from "@/lib/icons".
- * `nav` is not used by "focused".
- */
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
@@ -51,12 +29,9 @@ export type AppLayout = "sidebar" | "topbar" | "focused";
 
 interface ShellProps {
   appName: string;
-  /** A small mark beside the name, such as <img src="/logo.svg" className="size-6" />. */
   logo?: ReactNode;
   nav?: NavItem[];
-  /** Shown at the bottom of the sidebar ("sidebar" only), such as the signed-in user. */
   footer?: ReactNode;
-  /** Shown at the right of the top bar, such as a search box or an account menu. */
   topBar?: ReactNode;
   children: ReactNode;
 }
@@ -89,14 +64,22 @@ function SidebarLayout({
   const isActive = useActive();
   return (
     <SidebarProvider>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       <Sidebar>
-        <SidebarHeader className="px-4 py-4">
-          <div className="flex items-center gap-2 font-semibold">
-            {logo}
-            <span className="truncate">{appName}</span>
+        <SidebarHeader className="border-b border-sidebar-border px-4 py-4">
+          <div className="flex items-center gap-2">
+            {logo ? <div className="flex items-center">{logo}</div> : null}
+            <span className="truncate text-base font-semibold tracking-tight text-sidebar-foreground">
+              {appName}
+            </span>
           </div>
         </SidebarHeader>
-        <SidebarContent>
+        <SidebarContent className="py-2">
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
@@ -114,15 +97,24 @@ function SidebarLayout({
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
-        {footer ? <SidebarFooter>{footer}</SidebarFooter> : null}
+        {footer ? (
+          <SidebarFooter className="border-t border-sidebar-border p-2">
+            {footer}
+          </SidebarFooter>
+        ) : null}
       </Sidebar>
       <SidebarInset>
-        <header className="sticky top-0 z-10 flex h-14 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
-          <SidebarTrigger />
+        <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-background/85 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/70 sm:px-6">
+          <SidebarTrigger aria-label="Toggle navigation menu" />
           <Separator orientation="vertical" className="h-5" />
+          <div className="flex items-center gap-2 md:hidden">
+            {logo}
+          </div>
           <div className="ml-auto flex items-center gap-2">{topBar}</div>
         </header>
-        {children}
+        <main id="main-content" className="flex-1">
+          {children}
+        </main>
       </SidebarInset>
     </SidebarProvider>
   );
@@ -164,7 +156,7 @@ function TopBarLayout({
           {links}
         </nav>
       </header>
-      <main>{children}</main>
+      <main id="main-content">{children}</main>
     </div>
   );
 }
@@ -181,7 +173,9 @@ function FocusedLayout({ appName, logo, topBar, children }: ShellProps) {
           <div className="flex items-center gap-2">{topBar}</div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-3xl">{children}</main>
+      <main id="main-content" className="mx-auto w-full max-w-3xl">
+        {children}
+      </main>
     </div>
   );
 }

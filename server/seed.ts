@@ -81,36 +81,41 @@ function isoDate(time: number): string {
 }
 
 export async function seedIfEmpty(db: Sql): Promise<void> {
-  const [{ count }] = await db`SELECT COUNT(*)::int AS count FROM people`;
-  if (count === 0) await seedSample(db);
+  await db.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(918273645)`;
+    const [{ count }] = await tx`SELECT COUNT(*)::int AS count FROM people`;
+    if (count === 0) await seedSample(tx);
 
-  for (const t of TEST_LOGINS) {
-    const [exists] = await db`SELECT id FROM people WHERE email = ${t.email}`;
-    if (!exists) {
-      await db`INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days)
-               VALUES (${t.name}, ${t.email}, ${hashPassword(TEST_PASSWORD)}, ${t.team}, ${t.role}, ${t.isAdmin ? 1 : 0}, ${t.allowance})`;
+    const testEmails = TEST_LOGINS.map((t) => t.email);
+    const existingRows = await tx<{ email: string }[]>`
+      SELECT email FROM people WHERE email = ANY(${testEmails})`;
+    const existing = new Set(existingRows.map((r) => r.email));
+
+    for (const t of TEST_LOGINS) {
+      if (!existing.has(t.email)) {
+        await tx`INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days)
+                 VALUES (${t.name}, ${t.email}, ${hashPassword(TEST_PASSWORD)}, ${t.team}, ${t.role}, ${t.isAdmin ? 1 : 0}, ${t.allowance})`;
+      }
     }
-  }
+  });
 }
 
-async function seedSample(db: Sql): Promise<void> {
+async function seedSample(tx: postgres.TransactionSql): Promise<void> {
   const monday = mondayOfThisWeek();
   const passwordHash = hashPassword(SAMPLE_PASSWORD);
 
-  await db.begin(async (tx) => {
-    for (const p of PEOPLE) {
-      await tx`INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days)
-               VALUES (${p.name}, ${p.email}, ${passwordHash}, ${p.team}, ${p.role}, ${p.isAdmin ? 1 : 0}, ${p.allowance})`;
-    }
-    for (const r of REQUESTS) {
-      const [person] = await tx`SELECT id FROM people WHERE email = ${r.email}`;
-      const decider = r.decidedBy
-        ? (await tx`SELECT id FROM people WHERE email = ${r.decidedBy}`)[0]?.id ?? null
-        : null;
-      const start = monday + (r.weekOffset * 7 + r.startDay) * DAY;
-      const end = monday + (r.weekOffset * 7 + r.endDay) * DAY;
-      await tx`INSERT INTO leave_requests (person_id, start_date, end_date, reason, status, decision_note, decided_by)
-               VALUES (${person.id}, ${isoDate(start)}, ${isoDate(end)}, ${r.reason}, ${r.status}, ${r.note ?? ""}, ${decider})`;
-    }
-  });
+  for (const p of PEOPLE) {
+    await tx`INSERT INTO people (name, email, password_hash, team, role, is_admin, allowance_days)
+             VALUES (${p.name}, ${p.email}, ${passwordHash}, ${p.team}, ${p.role}, ${p.isAdmin ? 1 : 0}, ${p.allowance})`;
+  }
+  for (const r of REQUESTS) {
+    const [person] = await tx`SELECT id FROM people WHERE email = ${r.email}`;
+    const decider = r.decidedBy
+      ? (await tx`SELECT id FROM people WHERE email = ${r.decidedBy}`)[0]?.id ?? null
+      : null;
+    const start = monday + (r.weekOffset * 7 + r.startDay) * DAY;
+    const end = monday + (r.weekOffset * 7 + r.endDay) * DAY;
+    await tx`INSERT INTO leave_requests (person_id, start_date, end_date, reason, status, decision_note, decided_by)
+             VALUES (${person.id}, ${isoDate(start)}, ${isoDate(end)}, ${r.reason}, ${r.status}, ${r.note ?? ""}, ${decider})`;
+  }
 }

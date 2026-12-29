@@ -23,8 +23,8 @@ function yearOf(isoDate: string): number {
 }
 
 // Leave the shared database as the tests found it.
-test.afterEach(() => {
-  removeTestLeave(MEMBER.email);
+test.afterEach(async () => {
+  await removeTestLeave(MEMBER.email);
 });
 
 // The sign-in route lives under /api; leave routes live at /leave.
@@ -66,7 +66,7 @@ test("the balance shows total, used, pending and days left [R2.1]", async ({ req
   const before = await balance(request, year);
   expect(before.daysLeft).toBe(before.totalDays - before.usedDays - before.pendingDays);
 
-  insertApproved(MEMBER.email, start, addDays(start, 2));
+  await insertApproved(MEMBER.email, start, addDays(start, 2));
   const withApproved = await balance(request, year);
   expect(withApproved.usedDays).toBe(before.usedDays + 3);
   expect(withApproved.daysLeft).toBe(before.daysLeft - 3);
@@ -185,7 +185,7 @@ test("approved leave that has not started can be cancelled and gives its days ba
   await signIn(request);
   const start = freshMonday();
   const year = yearOf(start);
-  insertApproved(MEMBER.email, start, addDays(start, 2));
+  await insertApproved(MEMBER.email, start, addDays(start, 2));
   const withLeave = await balance(request, year);
 
   const leave = (await listRequests(request, year)).find((r) => r.startDate === start && r.status === "approved");
@@ -203,7 +203,7 @@ test("approved leave that has not started can be cancelled and gives its days ba
 test("approved leave that has already started cannot be cancelled [R4.3]", async ({ request }) => {
   await signIn(request);
   const started = "2024-03-04";
-  insertApproved(MEMBER.email, started, "2024-03-08");
+  await insertApproved(MEMBER.email, started, "2024-03-08");
 
   const leave = (await listRequests(request, 2024)).find((r) => r.startDate === started && r.status === "approved");
   expect(leave).toBeDefined();
@@ -214,4 +214,39 @@ test("approved leave that has already started cannot be cancelled [R4.3]", async
 
   const still = (await listRequests(request, 2024)).find((r) => r.id === leave!.id);
   expect(still?.status).toBe("approved");
+});
+
+test("simultaneous overlapping requests allow only one [R3.5]", async ({ request }) => {
+  await signIn(request);
+  const start = freshMonday();
+
+  const [first, second] = await Promise.all([
+    createLeave(request, start, addDays(start, 2), "Concurrent overlap 1"),
+    createLeave(request, addDays(start, 1), addDays(start, 3), "Concurrent overlap 2"),
+  ]);
+
+  const statuses = [first.status(), second.status()].sort();
+  expect(statuses).toEqual([200, 409]);
+});
+
+test("simultaneous requests cannot exceed the remaining balance [R3.4]", async ({ request }) => {
+  await signIn(request);
+  const start = freshMonday();
+  const year = yearOf(start);
+  // Use 15 days across 3 separate weeks so 10 days remain out of 25.
+  await insertApproved(MEMBER.email, start, addDays(start, 18));
+  const before = await balance(request, year);
+  expect(before.daysLeft).toBe(10);
+
+  // Two simultaneous 10-day requests on non-overlapping dates: only one can fit.
+  const [first, second] = await Promise.all([
+    createLeave(request, addDays(start, 28), addDays(start, 39), "Concurrent balance 1"),
+    createLeave(request, addDays(start, 42), addDays(start, 53), "Concurrent balance 2"),
+  ]);
+
+  const statuses = [first.status(), second.status()].sort();
+  expect(statuses).toEqual([200, 400]);
+
+  const after = await balance(request, year);
+  expect(after.daysLeft).toBe(0);
 });

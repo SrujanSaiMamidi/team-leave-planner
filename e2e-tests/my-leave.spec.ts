@@ -18,8 +18,8 @@ function addDays(isoDate: string, days: number): string {
 }
 
 // Leave the shared database as the tests found it.
-test.afterEach(() => {
-  removeTestLeave(MEMBER.email);
+test.afterEach(async () => {
+  await removeTestLeave(MEMBER.email);
 });
 
 async function signInInBrowser(page: Page) {
@@ -76,11 +76,16 @@ test("a request saved on My leave is shown at the top as pending [R3.1]", async 
   await expect(top).toContainText(reason);
   await expect(top.getByText("Pending")).toBeVisible();
   await top.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("alertdialog", { name: "Cancel leave request?" })).toBeVisible();
+  await page.getByRole("button", { name: "Keep request" }).click();
+  await expect(top.getByText("Pending")).toBeVisible();
+  await top.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Confirm cancel" }).click();
   await expect(top.getByText("Cancelled")).toBeVisible();
 });
 
 test("approved leave that has already started shows no cancel button [R4.3]", async ({ page }) => {
-  insertApproved(MEMBER.email, "2024-03-04", "2024-03-08");
+  await insertApproved(MEMBER.email, "2024-03-04", "2024-03-08");
   await signInInBrowser(page);
   await page.goto("/my-leave");
   const row = page.locator("li", { hasText: "4 Mar 2024 to 8 Mar 2024" }).first();
