@@ -65,13 +65,20 @@ test("an empty queue says no requests are waiting [R5.4]", async ({ page }) => {
   await signIn(page, MANAGER);
   // Answer the queue request with an empty list, so the empty state shows whatever
   // the shared sample data holds. The page itself still loads normally.
-  await page.route(
-    (url) => url.pathname === "/api/approvals",
-    (route) => {
-      if (route.request().resourceType() === "document") return route.continue();
-      return route.fulfill({ contentType: "application/json", body: "[]" });
-    },
-  );
+  // Answer the page's own GET to /api/approvals with an empty list, inside the page.
+  await page.addInitScript(() => {
+    const realFetch = window.fetch.bind(window);
+    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+      if (method === "GET" && new URL(url, window.location.href).pathname === "/api/approvals") {
+        return Promise.resolve(
+          new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }),
+        );
+      }
+      return realFetch(input, init);
+    };
+  });
   await page.goto("/approvals");
   await expect(page.getByText("No requests waiting for you")).toBeVisible({ timeout: 15000 });
 });
